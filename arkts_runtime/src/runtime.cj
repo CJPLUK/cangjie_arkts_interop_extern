@@ -61,6 +61,12 @@ private enum ArkTSIndex {
     | Key(NativeJSValue)
 }
 
+private enum FusedIndex {
+    | Position(Int64)
+    | Named(String)
+    | Number(Float64)
+}
+
 public abstract class ArkTSRuntime <: ForeignRuntime<ArkTSRuntime> {
     private static let bindMutex = Mutex()
     private static let js_ = AtomicOptionReference<JS>()
@@ -163,18 +169,18 @@ public abstract class ArkTSRuntime <: ForeignRuntime<ArkTSRuntime> {
     public static func indexedAccess(e: Extern<ArkTSRuntime>, arg: Any): Extern<ArkTSRuntime> {
         if (let Some(receiver) <- (Extern<ArkTSRuntime>.getPayload(e) as ArkTSPayload)) {
             if (let Some(target) <- objectPinOf(receiver)) {
-                let environment = ArkTSRuntime.environment
-                var out = NativeOpResult()
-                let status: ?Int32 = match (arg) {
-                    case position: Int64 => unsafe { ats_rt_ext_element_get(environment.state, target.cell, position, inout out) }
-                    case name: String => unsafe {
-                        let key = acquireArrayRawData(name.rawData())
-                        try { ats_rt_ext_get_named(environment.state, target.cell, key.pointer, UIntNative(key.array.size), NativePin(), inout out) }
-                        finally { releaseArrayRawData(key) }
+                if (let Some(index) <- fusedIndexOf(arg)) {
+                    let environment = ArkTSRuntime.environment
+                    var out = NativeOpResult()
+                    let status = match (index) {
+                        case Position(position) => unsafe { ats_rt_ext_element_get(environment.state, target.cell, position, inout out) }
+                        case Named(name) => unsafe {
+                            let key = acquireArrayRawData(name.rawData())
+                            try { ats_rt_ext_get_named(environment.state, target.cell, key.pointer, UIntNative(key.array.size), NativePin(), inout out) }
+                            finally { releaseArrayRawData(key) }
+                        }
+                        case Number(number) => unsafe { ats_rt_ext_get_number(environment.state, target.cell, number, inout out) }
                     }
-                    case _ => None
-                }
-                if (let Some(status) <- status) {
                     if (status == 0) { return Extern<ArkTSRuntime>(payloadOfResult(environment, out, receiver)) }
                     if (status == AR_NOT_OWNER) { return indexedAccessSlow(e, arg) }
                     indexedOpFailed(status)
@@ -268,15 +274,15 @@ public abstract class ArkTSRuntime <: ForeignRuntime<ArkTSRuntime> {
 
     private static func indexedUpdateFused(target: Pinned, field: Any, arg: OpArg): ?Int32 {
         let state = environment.state
-        match (field) {
-            case position: Int64 where position >= 0 && position < Int64(UInt32.Max) => unsafe {
+        match (fusedIndexOf(field)) {
+            case Some(Position(position)) where position >= 0 && position < Int64(UInt32.Max) => unsafe {
                 let lent = lend(arg)
                 try {
                     var native = lent.native
                     ats_rt_ext_element_set(state, target.cell, UInt32(position), inout native)
                 } finally { lent.release() }
             }
-            case name: String => unsafe {
+            case Some(Named(name)) => unsafe {
                 let key = acquireArrayRawData(name.rawData())
                 try {
                     let lent = lend(arg)
@@ -285,6 +291,27 @@ public abstract class ArkTSRuntime <: ForeignRuntime<ArkTSRuntime> {
                         ats_rt_ext_set_named(state, target.cell, key.pointer, UIntNative(key.array.size), inout native)
                     } finally { lent.release() }
                 } finally { releaseArrayRawData(key) }
+            }
+            case Some(Number(number)) => unsafe {
+                let lent = lend(arg)
+                try {
+                    var native = lent.native
+                    ats_rt_ext_set_number(state, target.cell, number, inout native)
+                } finally { lent.release() }
+            }
+            case _ => None
+        }
+    }
+
+    private static func fusedIndexOf(index: Any): ?FusedIndex {
+        match (index) {
+            case position: Int64 => Position(position)
+            case name: String => Named(name)
+            case number: Float64 => Number(number)
+            case external: Extern<ArkTSRuntime> => match (Extern<ArkTSRuntime>.getPayload(external) as ArkTSPayload) {
+                case Some(Imm(v)) where v.kind == JSType.NUMBER => Number(v.number)
+                case Some(Text(name)) => Named(name)
+                case _ => None
             }
             case _ => None
         }

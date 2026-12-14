@@ -116,6 +116,12 @@ void ats_rt_ext_text_take(ats_rt_ext_state state, uint8_t *dst, size_t length);
 ats_rt_ext_status ats_rt_ext_get_named(ats_rt_ext_state state, ats_rt_ext_pin_handle target, const uint8_t *key,
     size_t key_length, ats_rt_ext_pin_handle hint, ats_rt_ext_op_result *out);
 
+ats_rt_ext_status ats_rt_ext_get_number(ats_rt_ext_state state, ats_rt_ext_pin_handle target, double key,
+    ats_rt_ext_op_result *out);
+
+ats_rt_ext_status ats_rt_ext_set_number(ats_rt_ext_state state, ats_rt_ext_pin_handle target, double key,
+    const ats_rt_ext_arg *value);
+
 #define ATS_RT_EXT_DRAIN_FIRST (-2)
 
 #define ATS_RT_EXT_SCOPE_DRAIN_CHECK 1

@@ -149,6 +149,8 @@ foreign func ats_rt_ext_set_named(state: NativeState, target: NativePin, key: CP
     length: UIntNative, value: CPointer<NativeArg>): Int32
 foreign func ats_rt_ext_get_named(state: NativeState, target: NativePin, key: CPointer<UInt8>,
     length: UIntNative, hint: NativePin, out: CPointer<NativeOpResult>): Int32
+foreign func ats_rt_ext_get_number(state: NativeState, target: NativePin, key: Float64, out: CPointer<NativeOpResult>): Int32
+foreign func ats_rt_ext_set_number(state: NativeState, target: NativePin, key: Float64, value: CPointer<NativeArg>): Int32
 const AR_ARG_PIN: Int32 = 1
 const AR_ARG_UTF8: Int32 = 2
 const AR_RESULT_HIT: Int32 = 1

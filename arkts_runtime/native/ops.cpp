@@ -1,5 +1,6 @@
 #include "state.h"
 #include <hilog/log.h>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -27,6 +28,10 @@ bool namedCallsWouldCutShort(const uint8_t *key, size_t length) { return length 
 const AtsRtExtPin *pinOf(const ats_rt_ext_arg &arg) {
     return arg.tag == ATS_RT_EXT_ARG_PIN ? static_cast<const AtsRtExtPin *>(arg.pin_or_utf8) : nullptr;
 }
+
+bool isElementIndex(double key) { return key >= 0.0 && key < 4294967295.0 && std::trunc(key) == key; }
+
+ats_rt_ext_arg numberArg(double key) { return {key, nullptr, 0, ATS_RT_EXT_ARG_SCALAR, napi_number}; }
 
 class OpPlacement {
 public:
@@ -268,6 +273,54 @@ extern "C" int32_t ats_rt_ext_set_named(void *raw, void *targetPin, const uint8_
             [&](const char *name) { return napi_set_named_property(env, receiver, name, element); },
             [&](napi_value k) { return napi_set_property(env, receiver, k, element); });
     });
+    return pendingExceptionEvenIfOk(env, status);
+}
+
+extern "C" int32_t ats_rt_ext_get_number(void *raw, void *targetPin, double key, ats_rt_ext_op_result *out) {
+    auto *s = static_cast<State *>(raw);
+    auto *target = static_cast<const AtsRtExtPin *>(targetPin);
+    if (auto entered = opEnter(s, {target})) return entered;
+    const bool element = isElementIndex(key);
+    OpPlacement place(s, "get_number",
+        units::kPinFetch + (element ? 0 : units::kScalar) + units::kResult + units::kFreshHeap);
+    if (!place.ok()) return napi_generic_failure;
+    napi_value receiver, result;
+    auto status = place.pin(target, &receiver);
+    if (status != napi_ok) return status;
+    auto env = s->env;
+    if (element) {
+        status = place.result([&] { return napi_get_element(env, receiver, static_cast<uint32_t>(key), &result); });
+    } else {
+        napi_value keyValue;
+        status = place.arg(numberArg(key), &keyValue);
+        if (status != napi_ok) return status;
+        status = place.result([&] { return napi_get_property(env, receiver, keyValue, &result); });
+    }
+    if (auto thrown = pendingExceptionEvenIfOk(env, status)) return thrown;
+    return decodeResult(place, result, out);
+}
+
+extern "C" int32_t ats_rt_ext_set_number(void *raw, void *targetPin, double key, const ats_rt_ext_arg *value) {
+    auto *s = static_cast<State *>(raw);
+    auto *target = static_cast<const AtsRtExtPin *>(targetPin);
+    if (auto entered = opEnter(s, {target, pinOf(*value)})) return entered;
+    const bool element = isElementIndex(key);
+    OpPlacement place(s, "set_number", units::kPinFetch + units::arg(*value) + (element ? 0 : units::kScalar));
+    if (!place.ok()) return napi_generic_failure;
+    napi_value receiver, elementValue;
+    auto status = place.pin(target, &receiver);
+    if (status != napi_ok) return status;
+    status = place.arg(*value, &elementValue);
+    if (status != napi_ok) return status;
+    auto env = s->env;
+    if (element) {
+        status = place.inFlight([&] { return napi_set_element(env, receiver, static_cast<uint32_t>(key), elementValue); });
+    } else {
+        napi_value keyValue;
+        status = place.arg(numberArg(key), &keyValue);
+        if (status != napi_ok) return status;
+        status = place.inFlight([&] { return napi_set_property(env, receiver, keyValue, elementValue); });
+    }
     return pendingExceptionEvenIfOk(env, status);
 }
 
