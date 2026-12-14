@@ -38,18 +38,20 @@ class HelloView {
 
     func sayHello(): Unit {
         running = true
-        ArkTSRuntime.global().Hello.sayHello(ArkTSRuntime.function { args =>
-            let n = ArkTSRuntime.fromExtern<Float64>(args[1])
-            if (n < 0.0) {
-                text = ""
-                counter = ""
-                running = false
-            } else {
-                text = ArkTSRuntime.fromExtern<String>(args[0])
-                counter = "${Int64(n)}"
-            }
-            ArkTSRuntime.undefined()
-        })
+        ArkTSRuntime.newScope {
+            ArkTSRuntime.global().Hello.sayHello(ArkTSRuntime.function { args =>
+                let n = ArkTSRuntime.fromExtern<Float64>(args[1])
+                if (n < 0.0) {
+                    text = ""
+                    counter = ""
+                    running = false
+                } else {
+                    text = ArkTSRuntime.fromExtern<String>(args[0])
+                    counter = "${Int64(n)}"
+                }
+                ArkTSRuntime.undefined()
+            })
+        }
     }
 
     public func build() {

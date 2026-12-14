@@ -636,16 +636,6 @@ public abstract class ArkTSRuntime <: ForeignRuntime<ArkTSRuntime> {
         }
     }
 
-    static func nativeStats(): NativeStats {
-        var out = NativeStats()
-        unsafe { ats_rt_ext_stats(environment.state, inout out) }
-        out
-    }
-
-    static func nativePost(id: Int64): Int32 {
-        unsafe { ats_rt_ext_post(environment.state, id) }
-    }
-
     private static func cellOf(pin: ?Pinned): NativePin {
         match (pin) {
             case Some(p) => p.cell
@@ -713,24 +703,6 @@ public abstract class ArkTSRuntime <: ForeignRuntime<ArkTSRuntime> {
         match (Extern<ArkTSRuntime>.getPayload(value) as ArkTSPayload) {
             case Some(Imm(immediate)) => immediate
             case _ => None
-        }
-    }
-
-    static func samePin(a: Extern<ArkTSRuntime>, b: Extern<ArkTSRuntime>): Bool {
-        match ((Extern<ArkTSRuntime>.getPayload(a) as ArkTSPayload, Extern<ArkTSRuntime>.getPayload(b) as ArkTSPayload)) {
-            case (Some(Pin(p)), Some(Pin(q))) => refEq(p, q)
-            case (Some(Method(p, _)), Some(Method(q, _))) => refEq(p, q)
-            case _ => false
-        }
-    }
-
-    static func payloadKind(value: Extern<ArkTSRuntime>): String {
-        match (Extern<ArkTSRuntime>.getPayload(value) as ArkTSPayload) {
-            case Some(Imm(_)) => "Imm"
-            case Some(Text(_)) => "Text"
-            case Some(Pin(_)) => "Pin"
-            case Some(Method(_, _)) => "Method"
-            case None => "foreign payload"
         }
     }
 

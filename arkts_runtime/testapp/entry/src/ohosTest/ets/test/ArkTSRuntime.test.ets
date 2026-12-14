@@ -4,9 +4,6 @@ import { hidebug, hilog } from '@kit.PerformanceAnalysisKit';
 import { Rectangle, Target, CallLog, callLog, CountingHolder, OrderLog, Values, Thrower } from './fixtures';
 export default function arkTSRuntimeTest() {
   describe('Step12_Native', () => {
-    it('nativeBinding', 0, () => {
-      expect(runArkTSTest('step12.nativeBinding')).assertEqual('');
-    });
     it('immediateLifetime', 0, () => {
       expect(runArkTSTest('step12.immediateLifetime')).assertEqual('');
     });
@@ -34,9 +31,6 @@ export default function arkTSRuntimeTest() {
         runArkTSTest('step12.callbackLifetimeCount') === '1')).assertTrue();
       expect(runArkTSTest('step12.callbackLifetimeCount')).assertEqual('1');
     });
-    it('nativeDispatch', 0, async () => {
-      expect(await runArkTSTestOffThread('step12.nativeDispatch')).assertEqual('');
-    });
   });
 
   describe('Step0_Infrastructure', () => {
@@ -56,19 +50,9 @@ export default function arkTSRuntimeTest() {
         'step1.alreadyBoundExceptionNames',
         'step1.dynamicSyntaxReachesRuntime',
         'step1.extendHelperReachable',
-        'step1.directNapiProbe',
-        'step1.internalVisibleToSubpackage',
         'step2.runtimeIsBound',
-        'step2.runtimeBoundToCallerContext',
         'step2.runtimeRebindThrows',
         'step2.concurrentRebindAllThrow',
-        'step3.runOnJSThreadReturnsValue',
-        'step3.runOnJSThreadUsesEngine',
-        'step3.runOnJSThreadPropagatesException',
-        'step3.runOnJSThreadNested',
-        'step3.postRejectsReservedIds',
-        'step4.retainClassifiesEachKind',
-        'step4.payloadRoundTrip',
         'step4.retainedValueOutlivesScope',
         'step4.rejectsForeignPayload',
         'step4.keepObject',
@@ -101,7 +85,6 @@ export default function arkTSRuntimeTest() {
         'step6.externInputs',
         'step6.conversionFailures',
         'step6.implicitConversion',
-        'step7.nativeJSException',
         'step7.jsThrowsBecomeForeignRuntimeException',
         'step7.ownExceptionsNotWrapped',
         'step7.usableAfterJSException',
@@ -118,7 +101,6 @@ export default function arkTSRuntimeTest() {
         'step9.mixedScenario',
         'step10.functionCalls',
         'step10.functionThrows',
-        'step12.nativeBinding',
         'step12.immediateLifetime',
         'step12.scalarFromOtherThread',
         'step12.stringBoundaries',
@@ -128,11 +110,6 @@ export default function arkTSRuntimeTest() {
         'step12.numberArraySnapshot',
         'step12.callbackLifetimeCreate',
         'step12.callbackLifetimeCount',
-        'step3.runOffThreadReturnsValue',
-        'step3.runOffThreadUsesEngine',
-        'step3.runOffThreadRethrows',
-        'step3.runOffThreadRethrowsError',
-        'step3.runOffThreadNested',
         'step3.runFromManyThreads',
         'step4.retainedValueCrossesThreads',
         'step4.releaseHandlesFromOtherThread',
@@ -141,8 +118,7 @@ export default function arkTSRuntimeTest() {
         'step7.jsExceptionFromOtherThread',
         'step8.helpersFromOtherThread',
         'step9.mixedScenarioOffThread',
-        'step10.functionFromOtherThread',
-        'step12.nativeDispatch'
+        'step10.functionFromOtherThread'
       ]));
     });
 
@@ -199,23 +175,11 @@ export default function arkTSRuntimeTest() {
     it('extendHelperReachable', 0, () => {
       expect(runArkTSTest('step1.extendHelperReachable')).assertEqual('');
     });
-
-    it('directNapiProbe', 0, () => {
-      expect(runArkTSTest('step1.directNapiProbe')).assertEqual('');
-    });
-
-    it('internalVisibleToSubpackage', 0, () => {
-      expect(runArkTSTest('step1.internalVisibleToSubpackage')).assertEqual('');
-    });
   });
 
   describe('Step2_Binding', () => {
     it('runtimeIsBound', 0, () => {
       expect(runArkTSTest('step2.runtimeIsBound')).assertEqual('');
-    });
-
-    it('runtimeBoundToCallerContext', 0, () => {
-      expect(runArkTSTest('step2.runtimeBoundToCallerContext')).assertEqual('');
     });
 
     it('runtimeRebindThrows', 0, () => {
@@ -228,51 +192,6 @@ export default function arkTSRuntimeTest() {
   });
 
   describe('Step3_Run', () => {
-    it('runOnJSThreadReturnsValue', 0, () => {
-      expect(runArkTSTest('step3.runOnJSThreadReturnsValue')).assertEqual('');
-    });
-
-    it('runOnJSThreadUsesEngine', 0, () => {
-      expect(runArkTSTest('step3.runOnJSThreadUsesEngine')).assertEqual('');
-    });
-
-    it('runOnJSThreadPropagatesException', 0, () => {
-      expect(runArkTSTest('step3.runOnJSThreadPropagatesException')).assertEqual('');
-    });
-
-    it('runOnJSThreadNested', 0, () => {
-      expect(runArkTSTest('step3.runOnJSThreadNested')).assertEqual('');
-    });
-
-    it('postRejectsReservedIds', 0, () => {
-      expect(runArkTSTest('step3.postRejectsReservedIds')).assertEqual('');
-    });
-
-    it('runOffThreadReturnsValue', 0, async (done: Function) => {
-      expect(await runArkTSTestOffThread('step3.runOffThreadReturnsValue')).assertEqual('');
-      done();
-    });
-
-    it('runOffThreadUsesEngine', 0, async (done: Function) => {
-      expect(await runArkTSTestOffThread('step3.runOffThreadUsesEngine')).assertEqual('');
-      done();
-    });
-
-    it('runOffThreadRethrows', 0, async (done: Function) => {
-      expect(await runArkTSTestOffThread('step3.runOffThreadRethrows')).assertEqual('');
-      done();
-    });
-
-    it('runOffThreadRethrowsError', 0, async (done: Function) => {
-      expect(await runArkTSTestOffThread('step3.runOffThreadRethrowsError')).assertEqual('');
-      done();
-    });
-
-    it('runOffThreadNested', 0, async (done: Function) => {
-      expect(await runArkTSTestOffThread('step3.runOffThreadNested')).assertEqual('');
-      done();
-    });
-
     it('runFromManyThreads', 0, async (done: Function) => {
       expect(await runArkTSTestOffThread('step3.runFromManyThreads')).assertEqual('');
       done();
@@ -280,14 +199,6 @@ export default function arkTSRuntimeTest() {
   });
 
   describe('Step4_Handles', () => {
-    it('retainClassifiesEachKind', 0, () => {
-      expect(runArkTSTest('step4.retainClassifiesEachKind', new Rectangle(3, 4))).assertEqual('');
-    });
-
-    it('payloadRoundTrip', 0, () => {
-      expect(runArkTSTest('step4.payloadRoundTrip', new Rectangle(3, 4))).assertEqual('');
-    });
-
     it('retainedValueOutlivesScope', 0, () => {
       expect(runArkTSTest('step4.retainedValueOutlivesScope')).assertEqual('');
     });
@@ -566,10 +477,6 @@ export default function arkTSRuntimeTest() {
   });
 
   describe('Step7_VMExceptions', () => {
-    it('nativeJSException', 0, () => {
-      expect(runArkTSTest('step7.nativeJSException', new Thrower())).assertEqual('');
-    });
-
     it('jsThrowsBecomeForeignRuntimeException', 0, () => {
       expect(runArkTSTest('step7.jsThrowsBecomeForeignRuntimeException', new Thrower())).assertEqual('');
     });

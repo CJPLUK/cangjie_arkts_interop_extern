@@ -60,10 +60,8 @@ struct State {
     ats_rt_ext::HostBudget budget;
     FrameStack openFrames;
     uint32_t inFlightCount = 0;
-    uint64_t opsSpilled = 0, opsScoped = 0;
     std::vector<char16_t> text16;
     std::vector<uint8_t> text;
-    std::atomic<uint64_t> pinsCreated{0}, pinsDeleted{0};
 };
 
 inline bool stateIsOwner(const State *s) { return s->owner == std::this_thread::get_id(); }

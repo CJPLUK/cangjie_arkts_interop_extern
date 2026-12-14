@@ -5,7 +5,7 @@ import ohos.ark_interop.JSContext
 import ohos.ark_interop.JSCallInfo
 import ohos.ark_interop.JSValue
 import arkts_runtime.ArkTSRuntime
-import arkts_runtime.tests.*
+import ohos_app_cangjie_entry.tests.*
 
 func testCJ(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     let result = "Hello ${callInfo[0].toString()}"
@@ -15,8 +15,14 @@ func testCJ(runtime: JSContext, callInfo: JSCallInfo): JSValue {
 func runArkTSTest(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     let name = callInfo[0].toString()
     let fixtures = Array<JSValue>(callInfo.count - 1) { i => callInfo[i + 1] }
+    let previous = runtime.global["__arkts_test_fixtures"]
     runtime.global["__arkts_test_fixtures"] = runtime.array(fixtures).toJSValue()
-    runtime.string(runNativeScenario(runtime.getNapiEnv(), name)).toJSValue()
+    let result = try {
+        runScenario(runtime.getNapiEnv(), name)
+    } finally {
+        runtime.global["__arkts_test_fixtures"] = previous
+    }
+    runtime.string(result).toJSValue()
 }
 
 func runArkTSTestOffThread(runtime: JSContext, callInfo: JSCallInfo): JSValue {

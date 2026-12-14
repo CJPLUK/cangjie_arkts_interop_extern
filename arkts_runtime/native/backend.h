@@ -111,18 +111,6 @@ ats_rt_ext_bool ats_rt_ext_pin_is_array(ats_rt_ext_state state, ats_rt_ext_pin_h
 ats_rt_ext_status ats_rt_ext_call(ats_rt_ext_state state, ats_rt_ext_pin_handle function, const ats_rt_ext_arg *this_arg,
     const ats_rt_ext_arg *args, size_t argc, ats_rt_ext_op_result *out);
 
-typedef struct {
-    uint64_t ops_spilled;
-    uint64_t ops_scoped;
-    uint64_t pins_created;
-    uint64_t pins_deleted;
-    uint32_t budget_units;
-    uint32_t budget_frames_open;
-    uint32_t pin_read_alias;
-    uint32_t budget_capacity;
-} ats_rt_ext_stats_t;
-void ats_rt_ext_stats(ats_rt_ext_state state, ats_rt_ext_stats_t *out);
-
 void ats_rt_ext_text_take(ats_rt_ext_state state, uint8_t *dst, size_t length);
 
 ats_rt_ext_status ats_rt_ext_get_named(ats_rt_ext_state state, ats_rt_ext_pin_handle target, const uint8_t *key,
@@ -184,11 +172,5 @@ static_assert(sizeof(ats_rt_ext_arg) == 32 && offsetof(ats_rt_ext_arg, scalar) =
     offsetof(ats_rt_ext_arg, pin_or_utf8) == 8 && offsetof(ats_rt_ext_arg, utf8_length) == 16 &&
     offsetof(ats_rt_ext_arg, tag) == 24 && offsetof(ats_rt_ext_arg, kind) == 28,
     "must match NativeArg in native_api.cj");
-static_assert(sizeof(ats_rt_ext_stats_t) == 48 && offsetof(ats_rt_ext_stats_t, ops_spilled) == 0 &&
-    offsetof(ats_rt_ext_stats_t, ops_scoped) == 8 && offsetof(ats_rt_ext_stats_t, pins_created) == 16 &&
-    offsetof(ats_rt_ext_stats_t, pins_deleted) == 24 && offsetof(ats_rt_ext_stats_t, budget_units) == 32 &&
-    offsetof(ats_rt_ext_stats_t, budget_frames_open) == 36 && offsetof(ats_rt_ext_stats_t, pin_read_alias) == 40 &&
-    offsetof(ats_rt_ext_stats_t, budget_capacity) == 44,
-    "must match NativeStats in native_api.cj");
 #endif
 #endif

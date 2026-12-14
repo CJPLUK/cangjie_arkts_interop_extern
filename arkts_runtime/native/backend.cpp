@@ -50,7 +50,6 @@ AtsRtExtPin *Pins::create(State *s, napi_value value, napi_status *status) {
         return nullptr;
     }
     retain(s);
-    s->pinsCreated.fetch_add(1, std::memory_order_relaxed);
     return pin;
 }
 
@@ -90,7 +89,6 @@ void Pins::drainUnlessInFlight(State *s, const AtsRtExtPin *const *keepForOp, si
         } else {
             napi_delete_strong_reference(s->env, head->strong);
             delete head;
-            s->pinsDeleted.fetch_add(1, std::memory_order_relaxed);
             release(s);
         }
         head = next;
@@ -508,13 +506,6 @@ extern "C" int32_t ats_rt_ext_element_write(void *raw, void *value, uint32_t ind
     napi_is_exception_pending(env, &pending);
     if (pending) return napi_pending_exception;
     return napi_ok;
-}
-
-extern "C" void ats_rt_ext_stats(void *raw, ats_rt_ext_stats_t *out) {
-    auto *s = static_cast<State *>(raw);
-    *out = ats_rt_ext_stats_t{s->opsSpilled, s->opsScoped, s->pinsCreated.load(), s->pinsDeleted.load(),
-        s->budget.units, s->budget.framesOpen, s->pins.read == PinRead::Alias ? 1u : 0u,
-        ats_rt_ext::kCapacity};
 }
 
 extern "C" void ats_rt_ext_text_take(void *raw, uint8_t *dst, size_t length) {

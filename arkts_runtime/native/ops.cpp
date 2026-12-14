@@ -44,11 +44,9 @@ public:
         }
 #endif
         if (placement == ats_rt_ext::Placement::Scoped) {
-            ++s->opsScoped;
             if (scope) napi_close_handle_scope(s->env, scope);
             return;
         }
-        ++s->opsSpilled;
         s->budget.charge(charged);
         s->budget.postMarkerIfWanted([this] { return statePost(s, kTaskTurnEnd) == napi_ok; });
     }

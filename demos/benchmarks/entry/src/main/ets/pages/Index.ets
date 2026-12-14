@@ -1,5 +1,5 @@
 import { hidebug, hilog } from '@kit.PerformanceAnalysisKit';
-import { benchmarkNames, dispatchCases, iterations, runBenchmark, timeDispatch } from 'libohos_app_cangjie_entry.so';
+import { benchmarkNames, iterations, runBenchmark } from 'libohos_app_cangjie_entry.so';
 import '../Bench';
 
 const DOMAIN = 0x0b01;
@@ -7,9 +7,6 @@ const TAG_RUN_SH_COLLECTS = 'ArkTSBench';
 const RUNS = 5;
 const PAUSE_THAT_KEEPS_WATCHDOG_QUIET_MS = 20;
 const VARIANTS = ['arkInterop', 'arktsRuntime'];
-const DISPATCH_RUNS = 9;
-const DISPATCH_ITERATIONS = 200000;
-const DISPATCH_VARIANTS = ['probes', 'reflective'];
 
 interface Row {
   name: string;
@@ -67,9 +64,9 @@ function median(values: number[]): number {
 }
 
 function format(row: Row): string {
-  const ratio = row.arktsRuntime / row.arkInterop;
+  const speedup = row.arkInterop / row.arktsRuntime;
   return `${row.name}|${row.iterations}|${row.arkInterop.toFixed(1)}|${row.arktsRuntime.toFixed(1)}|` +
-    `${ratio.toFixed(2)}|${row.arkInteropHeapKB}|${row.arktsRuntimeHeapKB}`;
+    `${speedup.toFixed(2)}|${row.arkInteropHeapKB}|${row.arktsRuntimeHeapKB}`;
 }
 
 @Entry
@@ -77,52 +74,15 @@ function format(row: Row): string {
 struct Index {
   @State status: string = 'running';
   @State lines: string[] = [];
-  @State header: string = 'benchmark | N | ark_interop ns/op | arkts_runtime ns/op | ratio | heap KB';
+  @State header: string = 'benchmark | N | ark_interop ns/op | arkts_runtime ns/op | speedup | heap KB';
 
   aboutToAppear(): void {
-    const suite = AppStorage.get<string>('suite');
-    if (suite === 'dispatch') {
-      this.header = 'case | N | type probes ns/op | reflective ns/op | saving ns';
-    }
-    setTimeout(() => suite === 'dispatch' ? this.runDispatch() : this.runAll(), 500);
-  }
-
-  async runDispatch(): Promise<void> {
-    hilog.info(DOMAIN, TAG_RUN_SH_COLLECTS, 'START');
-    for (const name of dispatchCases()) {
-      this.status = `running ${name}`;
-      try {
-        const runs: number[][] = [[], []];
-        for (let i = 0; i < DISPATCH_RUNS; i++) {
-          const order = i % 2 === 0 ? [0, 1] : [1, 0];
-          for (const v of order) {
-            timeDispatch(name, DISPATCH_VARIANTS[v], DISPATCH_ITERATIONS);
-            runs[v].push(timeDispatch(name, DISPATCH_VARIANTS[v], DISPATCH_ITERATIONS));
-          }
-          await sleep(PAUSE_THAT_KEEPS_WATCHDOG_QUIET_MS);
-        }
-        for (let v = 0; v < DISPATCH_VARIANTS.length; v++) {
-          hilog.info(DOMAIN, TAG_RUN_SH_COLLECTS, 'SAMPLES|%{public}s',
-            `dispatch.${name}|${DISPATCH_VARIANTS[v]}|${DISPATCH_ITERATIONS}|${runs[v].join(',')}`);
-        }
-        const probes = median(runs[0]) / DISPATCH_ITERATIONS;
-        const reflective = median(runs[1]) / DISPATCH_ITERATIONS;
-        const saving = median(runs[1].map((r: number, i: number) => r - runs[0][i])) / DISPATCH_ITERATIONS;
-        const line = `${name}|${DISPATCH_ITERATIONS}|${probes.toFixed(1)}|${reflective.toFixed(1)}|` +
-          `${saving.toFixed(1)}`;
-        hilog.info(DOMAIN, TAG_RUN_SH_COLLECTS, 'DISPATCH|%{public}s', line);
-        this.lines.push(line);
-      } catch (e) {
-        hilog.error(DOMAIN, TAG_RUN_SH_COLLECTS, 'ERROR|%{public}s|%{public}s', name, String(e));
-        this.lines.push(`${name}: ${String(e)}`);
-      }
-    }
-    this.status = 'done';
-    hilog.info(DOMAIN, TAG_RUN_SH_COLLECTS, 'DONE');
+    setTimeout(() => this.runAll(), 500);
   }
 
   async runAll(): Promise<void> {
     hilog.info(DOMAIN, TAG_RUN_SH_COLLECTS, 'START');
+    const speedups: number[] = [];
     for (const name of benchmarkNames()) {
       this.status = `running ${name}`;
       try {
@@ -147,6 +107,7 @@ struct Index {
           arkInteropHeapKB: heap ? await heapGrowthKB(name, VARIANTS[0]) : '',
           arktsRuntimeHeapKB: heap ? await heapGrowthKB(name, VARIANTS[1]) : ''
         };
+        speedups.push(row.arkInterop / row.arktsRuntime);
         const line = format(row);
         hilog.info(DOMAIN, TAG_RUN_SH_COLLECTS, 'RESULT|%{public}s', line);
         this.lines.push(line);
@@ -155,18 +116,22 @@ struct Index {
         this.lines.push(`${name}: ${String(e)}`);
       }
     }
-    this.status = 'done';
+    if (speedups.length > 0) {
+      this.status = `done — median speedup ${median(speedups).toFixed(2)}x (>1.00x = arkts_runtime faster)`;
+    } else {
+      this.status = 'done';
+    }
     hilog.info(DOMAIN, TAG_RUN_SH_COLLECTS, 'DONE');
   }
 
   build() {
     Column() {
-      Text(this.status).fontSize(18).margin({ bottom: 8 })
-      Text(this.header).fontSize(11)
+      Text(this.status).fontSize(16).margin({ bottom: 8 })
+      Text(this.header).fontSize(10).fontFamily('monospace')
       List() {
         ForEach(this.lines, (line: string) => {
           ListItem() {
-            Text(line).fontSize(11)
+            Text(line).fontSize(10).fontFamily('monospace')
           }
         })
       }

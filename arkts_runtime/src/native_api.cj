@@ -9,7 +9,6 @@ const AR_SCOPE_DRAIN_CHECK: Int32 = 1
 const AR_SCOPE_IN_FLIGHT: Int32 = 2
 const AR_NOT_OWNER: Int32 = -4
 const AR_DEAD: Int32 = -5
-const NAPI_INVALID_ARG: Int32 = 1
 const AR_ACCESS_OK: Int32 = 0
 const AR_ACCESS_DEAD: Int32 = 1
 
@@ -142,18 +141,6 @@ struct NativeArg {
     var tag: Int32 = 0
     var kind: Int32 = 0
 }
-@C
-struct NativeStats {
-    var opsSpilled: UInt64 = 0
-    var opsScoped: UInt64 = 0
-    var pinsCreated: UInt64 = 0
-    var pinsDeleted: UInt64 = 0
-    var budgetUnits: UInt32 = 0
-    var budgetFramesOpen: UInt32 = 0
-    var pinReadAlias: UInt32 = 0
-    var budgetCapacity: UInt32 = 0
-}
-foreign func ats_rt_ext_stats(state: NativeState, out: CPointer<NativeStats>): Unit
 foreign func ats_rt_ext_element_get(state: NativeState, target: NativePin, index: Int64, out: CPointer<NativeOpResult>): Int32
 foreign func ats_rt_ext_element_set(state: NativeState, target: NativePin, index: UInt32, value: CPointer<NativeArg>): Int32
 foreign func ats_rt_ext_call(state: NativeState, function: NativePin, thisArg: CPointer<NativeArg>, args: CPointer<NativeArg>,
@@ -214,21 +201,5 @@ func nativeLayoutMismatch(): ?String {
             fieldAt<NativeArg, Int32>(arg, 28) == 9
     }
     if (!argMatches) { return Some("NativeArg") }
-    var stats = NativeStats()
-    stats.opsSpilled = 1
-    stats.opsScoped = 2
-    stats.pinsCreated = 3
-    stats.pinsDeleted = 4
-    stats.budgetUnits = 5
-    stats.budgetFramesOpen = 6
-    stats.pinReadAlias = 7
-    stats.budgetCapacity = 8
-    let statsMatches = sizeOf<NativeStats>() == 48 && unsafe {
-        fieldAt<NativeStats, UInt64>(stats, 0) == 1 && fieldAt<NativeStats, UInt64>(stats, 8) == 2 &&
-            fieldAt<NativeStats, UInt64>(stats, 16) == 3 && fieldAt<NativeStats, UInt64>(stats, 24) == 4 &&
-            fieldAt<NativeStats, UInt32>(stats, 32) == 5 && fieldAt<NativeStats, UInt32>(stats, 36) == 6 &&
-            fieldAt<NativeStats, UInt32>(stats, 40) == 7 && fieldAt<NativeStats, UInt32>(stats, 44) == 8
-    }
-    if (!statsMatches) { return Some("NativeStats") }
     None
 }
