@@ -9,6 +9,7 @@ const INDEX_OUT_OF_RANGE_CODE: Int32 = 34300001
 const TYPE_MISMATCH_CODE: Int32 = 34300005
 
 private enum ArkTSPayload {
+    | Num(Float64)
     | Imm(NativeJSValue)
     | Text(String)
     | Pin(Pinned)
@@ -169,18 +170,29 @@ public abstract class ArkTSRuntime <: ForeignRuntime<ArkTSRuntime> {
     public static func indexedAccess(e: Extern<ArkTSRuntime>, arg: Any): Extern<ArkTSRuntime> {
         if (let Some(receiver) <- (Extern<ArkTSRuntime>.getPayload(e) as ArkTSPayload)) {
             if (let Some(target) <- objectPinOf(receiver)) {
-                if (let Some(index) <- fusedIndexOf(arg)) {
-                    let environment = ArkTSRuntime.environment
-                    var out = NativeOpResult()
-                    let status = match (index) {
-                        case Position(position) => unsafe { ats_rt_ext_element_get(environment.state, target.cell, position, inout out) }
-                        case Named(name) => unsafe {
+                let environment = ArkTSRuntime.environment
+                var out = NativeOpResult()
+                let status: ?Int32 = match (arg) {
+                    case position: Int64 => unsafe { ats_rt_ext_element_get(environment.state, target.cell, position, inout out) }
+                    case number: Float64 => unsafe { ats_rt_ext_get_number(environment.state, target.cell, number, inout out) }
+                    case name: String => unsafe {
+                        let key = acquireArrayRawData(name.rawData())
+                        try { ats_rt_ext_get_named(environment.state, target.cell, key.pointer, UIntNative(key.array.size), NativePin(), inout out) }
+                        finally { releaseArrayRawData(key) }
+                    }
+                    case external: Extern<ArkTSRuntime> => match (Extern<ArkTSRuntime>.getPayload(external) as ArkTSPayload) {
+                        case Some(Num(n)) => unsafe { ats_rt_ext_get_number(environment.state, target.cell, n, inout out) }
+                        case Some(Imm(v)) where v.kind == JSType.NUMBER => unsafe { ats_rt_ext_get_number(environment.state, target.cell, v.number, inout out) }
+                        case Some(Text(name)) => unsafe {
                             let key = acquireArrayRawData(name.rawData())
                             try { ats_rt_ext_get_named(environment.state, target.cell, key.pointer, UIntNative(key.array.size), NativePin(), inout out) }
                             finally { releaseArrayRawData(key) }
                         }
-                        case Number(number) => unsafe { ats_rt_ext_get_number(environment.state, target.cell, number, inout out) }
+                        case _ => None
                     }
+                    case _ => None
+                }
+                if (let Some(status) <- status) {
                     if (status == 0) { return Extern<ArkTSRuntime>(payloadOfResult(environment, out, receiver)) }
                     if (status == AR_NOT_OWNER) { return indexedAccessSlow(e, arg) }
                     indexedOpFailed(status)
@@ -242,6 +254,18 @@ public abstract class ArkTSRuntime <: ForeignRuntime<ArkTSRuntime> {
     public static func indexedUpdate(e: Extern<ArkTSRuntime>, field: Any, value: Any): Unit {
         if (let Some(receiver) <- (Extern<ArkTSRuntime>.getPayload(e) as ArkTSPayload)) {
             if (let Some(target) <- objectPinOf(receiver)) {
+                match (field) {
+                    case position: Int64 where position >= 0 && position < Int64(UInt32.Max) =>
+                        match (value) {
+                            case number: Float64 =>
+                                let status = unsafe { ats_rt_ext_element_set_f64(environment.state, target.cell, UInt32(position), number) }
+                                if (status == 0) { return }
+                                if (status == AR_NOT_OWNER) { return indexedUpdateSlow(e, field, value) }
+                                indexedOpFailed(status)
+                            case _ => ()
+                        }
+                    case _ => ()
+                }
                 let status: ?Int32 = match (opArgOf(value)) {
                     case Some(arg) => indexedUpdateFused(target, field, arg)
                     case None => None
@@ -309,6 +333,7 @@ public abstract class ArkTSRuntime <: ForeignRuntime<ArkTSRuntime> {
             case name: String => Named(name)
             case number: Float64 => Number(number)
             case external: Extern<ArkTSRuntime> => match (Extern<ArkTSRuntime>.getPayload(external) as ArkTSPayload) {
+                case Some(Num(n)) => Number(n)
                 case Some(Imm(v)) where v.kind == JSType.NUMBER => Number(v.number)
                 case Some(Text(name)) => Named(name)
                 case _ => None
@@ -323,14 +348,86 @@ public abstract class ArkTSRuntime <: ForeignRuntime<ArkTSRuntime> {
 
     public static func functionCall(e: Extern<ArkTSRuntime>, args: Array<Any>): Extern<ArkTSRuntime> {
         if (let Some(callee) <- (Extern<ArkTSRuntime>.getPayload(e) as ArkTSPayload)) {
-            let fused: ?Extern<ArkTSRuntime> = match (callee) {
-                case Method(p, receiver) where p.kind == JSType.FUNCTION => callFused(p, opArgOfPayload(receiver), e, args)
-                case Pin(p) where p.kind == JSType.FUNCTION => callFused(p, Plain(Scalar(JSType.UNDEFINED, 0.0)), e, args)
-                case _ => None
+            match (callee) {
+                case Method(p, receiver) where p.kind == JSType.FUNCTION =>
+                    if (let Some(thisPin) <- receiverPinOf(receiver)) {
+                        if (let Some(result) <- callFusedWithPin(p, Some(thisPin), e, args)) { return result }
+                    } else if (let Some(result) <- callFused(p, opArgOfPayload(receiver), e, args)) {
+                        return result
+                    }
+                case Pin(p) where p.kind == JSType.FUNCTION =>
+                    if (let Some(result) <- callFusedWithPin(p, None, e, args)) { return result }
+                case _ => ()
             }
-            if (let Some(result) <- fused) { return result }
         }
         functionCallSlow(e, args)
+    }
+
+    private static func callFusedWithPin(function: Pinned, thisPin: ?Pinned, e: Extern<ArkTSRuntime>,
+        args: Array<Any>): ?Extern<ArkTSRuntime> {
+        if (args.size == 0) {
+            let environment = ArkTSRuntime.environment
+            var result = NativeOpResult()
+            let status = unsafe { ats_rt_ext_call0(environment.state, function.cell, cellOf(thisPin), inout result) }
+            return finishCall(environment, status, result, e, args)
+        }
+        if (args.size == 1) {
+            match (args[0]) {
+                case number: Float64 =>
+                    let environment = ArkTSRuntime.environment
+                    var result = NativeOpResult()
+                    let status = unsafe {
+                        ats_rt_ext_call1_f64(environment.state, function.cell, cellOf(thisPin), number, inout result)
+                    }
+                    return finishCall(environment, status, result, e, args)
+                case _ => ()
+            }
+            if (let Some(arg0) <- opArgOf(args[0])) {
+                let environment = ArkTSRuntime.environment
+                var thisNative = nativeArgOfPinOrUndefined(cellOf(thisPin))
+                var result = NativeOpResult()
+                let status = unsafe {
+                    let lent0 = lend(arg0)
+                    try {
+                        var arg0Native = lent0.native
+                        ats_rt_ext_call(environment.state, function.cell, inout thisNative, inout arg0Native, 1, inout result)
+                    } finally { lent0.release() }
+                }
+                return finishCall(environment, status, result, e, args)
+            }
+            return None
+        }
+        let receiver = match (thisPin) {
+            case Some(p) => Plain(PlainArg.Pin(p))
+            case None => Plain(Scalar(JSType.UNDEFINED, 0.0))
+        }
+        callFused(function, receiver, e, args)
+    }
+
+    private static func finishCall(environment: Environment, status: Int32, result: NativeOpResult,
+        e: Extern<ArkTSRuntime>, args: Array<Any>): Extern<ArkTSRuntime> {
+        if (status == 0) { return Extern<ArkTSRuntime>(payloadOfResult(environment, result, None)) }
+        if (status != AR_NOT_OWNER) { opFailed(environment, status) }
+        functionCallSlow(e, args)
+    }
+
+    private static func nativeArgOfPinOrUndefined(pin: NativePin): NativeArg {
+        var native = NativeArg()
+        if (!pin.isNull()) {
+            native.tag = AR_ARG_PIN
+            native.pinOrUtf8 = pin
+        } else {
+            native.kind = JSType.UNDEFINED
+        }
+        native
+    }
+
+    private static func receiverPinOf(payload: ArkTSPayload): ?Pinned {
+        match (payload) {
+            case Pin(p) => p
+            case Method(p, _) => p
+            case _ => None
+        }
     }
 
     private static func callFused(function: Pinned, receiver: OpArg, e: Extern<ArkTSRuntime>,
@@ -354,9 +451,7 @@ public abstract class ArkTSRuntime <: ForeignRuntime<ArkTSRuntime> {
                 try { ats_rt_ext_call(environment.state, function.cell, buffer.pointer, buffer.pointer + 1, UIntNative(args.size), inout result) }
                 finally { releaseArrayRawData(buffer) }
             }
-            if (status == 0) { return Extern<ArkTSRuntime>(payloadOfResult(environment, result, None)) }
-            if (status != AR_NOT_OWNER) { opFailed(environment, status) }
-            functionCallSlow(e, args)
+            finishCall(environment, status, result, e, args)
         } finally {
             unsafe { texts.releaseAll() }
         }
@@ -364,6 +459,7 @@ public abstract class ArkTSRuntime <: ForeignRuntime<ArkTSRuntime> {
 
     private static func opArgOfPayload(payload: ArkTSPayload): OpArg {
         match (payload) {
+            case Num(n) => Plain(Scalar(JSType.NUMBER, n))
             case Imm(v) => Plain(Scalar(v.kind, v.scalar))
             case Text(s) => OpArg.Text(s)
             case Pin(p) => Plain(PlainArg.Pin(p))
@@ -478,11 +574,15 @@ public abstract class ArkTSRuntime <: ForeignRuntime<ArkTSRuntime> {
     public static func toExtern<R>(value: R): Extern<ArkTSRuntime> {
         let boxed: Any = value
         match (boxed) {
+            case number: Float64 =>
+                environment.checkAlive()
+                return Extern<ArkTSRuntime>(Num(number))
             case external: Extern<ArkTSRuntime> => return external
             case _ => ()
         }
         if (let Some((kind, x)) <- immediateOfAny(boxed)) {
             environment.checkAlive()
+            if (kind == JSType.NUMBER) { return Extern<ArkTSRuntime>(Num(x)) }
             return Extern<ArkTSRuntime>(Imm(NativeJSValue(environment, NapiValue(), kind, number: x,
                 boolean: kind == JSType.BOOLEAN && x != 0.0)))
         }
@@ -515,28 +615,61 @@ public abstract class ArkTSRuntime <: ForeignRuntime<ArkTSRuntime> {
     }
 
     public static func fromExtern<R>(value: Extern<ArkTSRuntime>): R {
-        if (let Some(Text(text)) <- (Extern<ArkTSRuntime>.getPayload(value) as ArkTSPayload)) {
-            match (probeOf<R>(probeString, probeComparableString, probeInt64)) {
-                case Hit =>
-                    environment.checkAlive()
-                    return asR<R>(text)
-                case _ => ()
-            }
-            match (probeOf<R>(probeOptionString, probeOptionInt64, probeSentinel)) {
-                case Hit =>
-                    environment.checkAlive()
-                    return asR<R>(Some(text))
-                case _ => ()
-            }
-        }
-        if (let Some(immediate) <- ArkTSRuntime.immediateOf(value)) {
-            if (environment.isOnOwnerThread()) {
-                return ArkTSRuntime.fromJSValue<R>(immediate)
-            }
-            if (isCopiedScalarReader<R>()) {
-                environment.checkAlive()
-                return ArkTSRuntime.fromJSValue<R>(immediate)
-            }
+        match (Extern<ArkTSRuntime>.getPayload(value) as ArkTSPayload) {
+            case Some(Num(n)) =>
+                match (None<R>) {
+                    case _: Option<Float64> =>
+                        environment.checkAlive()
+                        return asR<R>(n)
+                    case _: Option<Option<Float64>> =>
+                        environment.checkAlive()
+                        let opt: Option<Float64> = Some(n)
+                        return asR<R>(opt)
+                    case _ =>
+                        let immediate = NativeJSValue(environment, NapiValue(), JSType.NUMBER, number: n)
+                        if (environment.isOnOwnerThread()) {
+                            return ArkTSRuntime.fromJSValue<R>(immediate)
+                        }
+                        if (isCopiedScalarReader<R>()) {
+                            environment.checkAlive()
+                            return ArkTSRuntime.fromJSValue<R>(immediate)
+                        }
+                }
+            case Some(Imm(immediate)) =>
+                match (None<R>) {
+                    case _: Option<Float64> =>
+                        environment.checkAlive()
+                        return asR<R>(Float64.fromJS(immediate))
+                    case _: Option<Bool> =>
+                        environment.checkAlive()
+                        return asR<R>(Bool.fromJS(immediate))
+                    case _: Option<Option<Float64>> =>
+                        environment.checkAlive()
+                        let opt: Option<Float64> = if (immediate.isUndefined() || immediate.isNull()) { None } else { Some(Float64.fromJS(immediate)) }
+                        return asR<R>(opt)
+                    case _ =>
+                        if (environment.isOnOwnerThread()) {
+                            return ArkTSRuntime.fromJSValue<R>(immediate)
+                        }
+                        if (isCopiedScalarReader<R>()) {
+                            environment.checkAlive()
+                            return ArkTSRuntime.fromJSValue<R>(immediate)
+                        }
+                }
+            case Some(Text(text)) =>
+                match (probeOf<R>(probeString, probeComparableString, probeInt64)) {
+                    case Hit =>
+                        environment.checkAlive()
+                        return asR<R>(text)
+                    case _ => ()
+                }
+                match (probeOf<R>(probeOptionString, probeOptionInt64, probeSentinel)) {
+                    case Hit =>
+                        environment.checkAlive()
+                        return asR<R>(Some(text))
+                    case _ => ()
+                }
+            case _ => ()
         }
         let boxed: Any = value
         match (probeOf<R>(boxed, probeSentinel, probeSentinel)) {
@@ -553,7 +686,8 @@ public abstract class ArkTSRuntime <: ForeignRuntime<ArkTSRuntime> {
     static func retain(value: NativeJSValue, receiver!: ?Extern<ArkTSRuntime> = None): Extern<ArkTSRuntime> {
         let t = value.typeof()
         let payload = match {
-            case t == JSType.NUMBER || t == JSType.UNDEFINED || t == JSType.NULL || t == JSType.BOOLEAN => Imm(value)
+            case t == JSType.NUMBER => Num(value.number)
+            case t == JSType.UNDEFINED || t == JSType.NULL || t == JSType.BOOLEAN => Imm(value)
             case t == JSType.STRING => ArkTSPayload.Pin(Pinned(value))
             case t == JSType.OBJECT => ArkTSPayload.Pin(Pinned(value))
             case t == JSType.FUNCTION => match (receiver) {
@@ -589,6 +723,7 @@ public abstract class ArkTSRuntime <: ForeignRuntime<ArkTSRuntime> {
 
     private static func valueOfPayload(payload: ArkTSPayload): NativeJSValue {
         match (payload) {
+            case Num(n) => NativeJSValue(environment, NapiValue(), JSType.NUMBER, number: n)
             case Imm(value) => value
             case Text(s) => nativeString(environment, s)
             case Pin(owner) => owner.toJSValue()
@@ -695,7 +830,10 @@ public abstract class ArkTSRuntime <: ForeignRuntime<ArkTSRuntime> {
                 return Text(String.withRawData(bytes))
             }
         }
-        if (out.kind <= JSType.NUMBER) {
+        if (out.kind == JSType.NUMBER) {
+            return Num(out.scalar)
+        }
+        if (out.kind < JSType.NUMBER) {
             return Imm(NativeJSValue(environment, NapiValue(), out.kind, number: out.scalar, boolean: out.kind == JSType.BOOLEAN && out.scalar != 0.0))
         }
         let pinned = Pinned.adopt(environment, out.pin, out.kind)
@@ -711,8 +849,7 @@ public abstract class ArkTSRuntime <: ForeignRuntime<ArkTSRuntime> {
 
     private static func opFailed(environment: Environment, status: Int32): Nothing {
         if (status == AR_DEAD) { environment.checkAlive() }
-        environment.runtimeFrame { nativeCheck(environment, status, checkPending: true) }
-        throw ForeignRuntimeException("N-API operation failed: ${status}")
+        throwNativeFailure(environment, status)
     }
 
     private static func payloadOf(value: Extern<ArkTSRuntime>): ArkTSPayload {
@@ -728,8 +865,31 @@ public abstract class ArkTSRuntime <: ForeignRuntime<ArkTSRuntime> {
 
     static func immediateOf(value: Extern<ArkTSRuntime>): ?NativeJSValue {
         match (Extern<ArkTSRuntime>.getPayload(value) as ArkTSPayload) {
+            case Some(Num(n)) => NativeJSValue(environment, NapiValue(), JSType.NUMBER, number: n)
             case Some(Imm(immediate)) => immediate
             case _ => None
+        }
+    }
+
+    static func externFromRaw(env: Environment, rawEnv: NapiEnv, raw: NapiValue): Extern<ArkTSRuntime> {
+        let decoded = unsafe { ats_rt_ext_decode_value(rawEnv, raw) }
+        nativeCheck(env, decoded.status)
+        if (decoded.kind == JSType.NUMBER) { return Extern<ArkTSRuntime>(Num(decoded.scalar)) }
+        if (decoded.kind < JSType.NUMBER) {
+            return Extern<ArkTSRuntime>(Imm(NativeJSValue(env, NapiValue(), decoded.kind, number: decoded.scalar,
+                boolean: decoded.kind == JSType.BOOLEAN && decoded.scalar != 0.0)))
+        }
+        retain(NativeJSValue(env, raw, decoded.kind))
+    }
+
+    static func externToRaw(env: Environment, rawEnv: NapiEnv, value: Extern<ArkTSRuntime>): NapiValue {
+        match (Extern<ArkTSRuntime>.getPayload(value) as ArkTSPayload) {
+            case Some(Num(n)) =>
+                var out = NapiValue()
+                nativeCheck(env, unsafe { napi_create_double(rawEnv, n, inout out) })
+                return out
+            case Some(payload) => valueOfPayload(payload).raw
+            case None => throw foreignPayload()
         }
     }
 
@@ -824,13 +984,7 @@ public abstract class ArkTSRuntime <: ForeignRuntime<ArkTSRuntime> {
     }
 
     public static func function(body: (Array<Extern<ArkTSRuntime>>) -> Extern<ArkTSRuntime>): Extern<ArkTSRuntime> {
-        run {
-            let function = js.function { _, callInfo =>
-                let arguments = Array<Extern<ArkTSRuntime>>(callInfo.size) { i => retain(callInfo[i]) }
-                toJSValue(body(arguments))
-            }
-            retain(function.toJSValue())
-        }
+        run { retain(js.externFunction(body)) }
     }
 
     private static func objectOf(value: NativeJSValue): NativeJSValue {

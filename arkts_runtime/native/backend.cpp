@@ -124,7 +124,7 @@ void Pins::aliasCheck(State *s) {
 extern "C" void *ats_rt_ext_bind(void *raw, ats_rt_ext_task_callback callback) try {
     if (!raw || !callback) return nullptr;
     auto s = std::make_unique<State>();
-    s->env = static_cast<napi_env>(raw); s->owner = std::this_thread::get_id(); s->callback = callback;
+    s->env = static_cast<napi_env>(raw); s->owner = pthread_self(); s->callback = callback;
     napi_value name;
     if (napi_create_string_utf8(s->env, "ArkTSRuntime", NAPI_AUTO_LENGTH, &name) != napi_ok) return nullptr;
     if (s->tasks.create(s->env, name, s.get(), finalized, dispatch) != napi_ok) return nullptr;
@@ -440,6 +440,10 @@ extern "C" ats_rt_ext_value_info ats_rt_ext_decode_value(void *raw, void *value)
     auto env = static_cast<napi_env>(raw);
     auto local = static_cast<napi_value>(value);
     ats_rt_ext_value_info result{0.0, -1, napi_ok};
+    if (napi_get_value_double(env, local, &result.scalar) == napi_ok) {
+        result.kind = napi_number;
+        return result;
+    }
     napi_valuetype kind;
     result.status = napi_typeof(env, local, &kind);
     if (result.status != napi_ok) return result;
@@ -507,6 +511,132 @@ extern "C" int32_t ats_rt_ext_element_write(void *raw, void *value, uint32_t ind
     if (pending) return napi_pending_exception;
     return napi_ok;
 }
+
+namespace {
+struct ExceptionUtf8 {
+    const char *data = nullptr;
+    size_t length = 0;
+    std::string heap;
+};
+
+template <size_t StackSize>
+bool readExceptionUtf8(napi_env env, napi_value value, char (&stackBuf)[StackSize], ExceptionUtf8 &out) {
+    size_t len = 0;
+    if (napi_get_value_string_utf8(env, value, stackBuf, StackSize, &len) != napi_ok) return false;
+    if (len + 4 < StackSize) {
+        out.data = stackBuf;
+        out.length = len;
+        return true;
+    }
+    size_t fullLen = 0;
+    if (napi_get_value_string_utf8(env, value, nullptr, 0, &fullLen) != napi_ok) return false;
+    out.heap.resize(fullLen + 1);
+    size_t copied = 0;
+    if (napi_get_value_string_utf8(env, value, out.heap.data(), fullLen + 1, &copied) != napi_ok) return false;
+    out.data = out.heap.data();
+    out.length = copied;
+    return true;
+}
+
+void appendBytes(std::vector<uint8_t> &dst, const char *src, size_t len) {
+    if (len) {
+        const auto *bytes = reinterpret_cast<const uint8_t *>(src);
+        dst.insert(dst.end(), bytes, bytes + len);
+    }
+}
+}
+
+extern "C" int32_t ats_rt_ext_take_exception(void *raw, size_t *outLength) try {
+    if (outLength) *outLength = 0;
+    auto *s = static_cast<State *>(raw);
+    if (!s || !s->alive.load(std::memory_order_relaxed) || !stateIsOwner(s)) return 0;
+    napi_env env = s->env;
+    bool pending = false;
+    if (napi_is_exception_pending(env, &pending) != napi_ok || !pending) return 0;
+    napi_handle_scope scope = nullptr;
+    if (napi_open_handle_scope(env, &scope) != napi_ok) return -1;
+    struct ScopeGuard {
+        State *s;
+        napi_handle_scope scope;
+        uint32_t savedUnits;
+        ScopeGuard(State *s, napi_handle_scope scope)
+            : s(s), scope(scope), savedUnits(s->budget.enter()) {
+            ++s->inFlightCount;
+        }
+        ~ScopeGuard() {
+            --s->inFlightCount;
+            s->budget.exit(savedUnits);
+            napi_close_handle_scope(s->env, scope);
+        }
+    } guard(s, scope);
+    napi_value error = nullptr;
+    if (napi_get_and_clear_last_exception(env, &error) != napi_ok || !error) return -1;
+    napi_valuetype kind = napi_undefined;
+    const bool haveKind = napi_typeof(env, error, &kind) == napi_ok;
+    napi_value message = nullptr;
+    auto coerced = napi_coerce_to_string(env, error, &message);
+    bool coercePending = false;
+    napi_is_exception_pending(env, &coercePending);
+    if (coerced != napi_ok || coercePending || !message) {
+        napi_value discarded = nullptr;
+        napi_get_and_clear_last_exception(env, &discarded);
+        return -1;
+    }
+    char msgStack[512];
+    ExceptionUtf8 msg;
+    if (!readExceptionUtf8(env, message, msgStack, msg)) {
+        napi_value discarded = nullptr;
+        napi_get_and_clear_last_exception(env, &discarded);
+        return -1;
+    }
+    char stackBuf[1024];
+    ExceptionUtf8 stackText;
+    bool hasStack = false;
+    if (haveKind && (kind == napi_object || kind == napi_function)) {
+        napi_value stackVal = nullptr;
+        auto stackStatus = napi_get_named_property(env, error, "stack", &stackVal);
+        bool stackPending = false;
+        napi_is_exception_pending(env, &stackPending);
+        if (stackStatus != napi_ok || stackPending) {
+            napi_value discarded = nullptr;
+            napi_get_and_clear_last_exception(env, &discarded);
+        } else if (stackVal) {
+            napi_valuetype stackKind = napi_undefined;
+            if (napi_typeof(env, stackVal, &stackKind) == napi_ok && stackKind == napi_string) {
+                if (readExceptionUtf8(env, stackVal, stackBuf, stackText)) {
+                    hasStack = true;
+                } else {
+                    napi_value discarded = nullptr;
+                    napi_get_and_clear_last_exception(env, &discarded);
+                }
+            }
+        }
+    }
+    auto &out = s->text;
+    out.clear();
+    if (haveKind && kind == napi_string) {
+        static constexpr char kPrefix[] = "message: ";
+        out.reserve(sizeof(kPrefix) - 1 + msg.length);
+        appendBytes(out, kPrefix, sizeof(kPrefix) - 1);
+        appendBytes(out, msg.data, msg.length);
+    } else {
+        out.reserve(msg.length + (hasStack ? 1 + stackText.length : 0));
+        for (size_t i = 0; i < msg.length; ++i) {
+            if (msg.data[i] == ':' && i + 1 < msg.length && msg.data[i + 1] == ' ') {
+                out.push_back(static_cast<uint8_t>('\n'));
+                ++i;
+            } else {
+                out.push_back(static_cast<uint8_t>(msg.data[i]));
+            }
+        }
+        if (hasStack) {
+            out.push_back(static_cast<uint8_t>('\n'));
+            appendBytes(out, stackText.data, stackText.length);
+        }
+    }
+    if (outLength) *outLength = out.size();
+    return 1;
+} catch (...) { return -1; }
 
 extern "C" void ats_rt_ext_text_take(void *raw, uint8_t *dst, size_t length) {
     auto *s = static_cast<State *>(raw);

@@ -382,55 +382,32 @@ func nativeString(environment: Environment, value: String): NativeJSValue {
     NativeJSValue(environment, result, 4)
 }
 
-private func stackDiscardingWhatItsGetterThrows(environment: Environment, error: NapiValue): ?String {
-    let env = environment.env
-    var stack = NapiValue()
-    unsafe {
-        let key = LibC.mallocCString("stack")
-        let status = try { napi_get_named_property(env, error, key, inout stack) }
-                     finally { LibC.free(key) }
-        var stackPending = false
-        napi_is_exception_pending(env, inout stackPending)
-        if (status != 0 || stackPending) {
-            var discarded = NapiValue()
-            napi_get_and_clear_last_exception(env, inout discarded)
-            return None
-        }
-        var stackKind: Int32 = -1
-        if (napi_typeof(env, stack, inout stackKind) == 0 && stackKind == 4) {
-            return Some(NativeJSValue(environment, stack).toString())
+func throwNativeFailure(environment: Environment, status: Int32): Nothing {
+    var length: UIntNative = 0
+    let taken = unsafe { ats_rt_ext_take_exception(environment.state, inout length) }
+    if (taken == 1) {
+        if (length == 0) { throw ForeignRuntimeException("") }
+        let bytes = Array<UInt8>(Int64(length), repeat: 0)
+        unsafe {
+            let buffer = acquireArrayRawData(bytes)
+            try { ats_rt_ext_text_take(environment.state, buffer.pointer, length) }
+            finally { releaseArrayRawData(buffer) }
+            throw ForeignRuntimeException(String.withRawData(bytes))
         }
     }
-    None
+    if (taken == -1 || status == NAPI_PENDING_EXCEPTION) {
+        throw ForeignRuntimeException("ArkTS exception (message unavailable)")
+    }
+    let _ = environment.env
+    throw ForeignRuntimeException("N-API operation failed: ${status}")
 }
 
 func nativeCheck(environment: Environment, status: Int32, checkPending!: Bool = false): Unit {
     if (status == 0 && !checkPending) { return }
-    let env = environment.env
-    var pending = false
-    unsafe { napi_is_exception_pending(env, inout pending) }
-    if (status == 0 && !pending) { return }
-    if (pending || status == NAPI_PENDING_EXCEPTION) {
-        var error = NapiValue()
-        unsafe { napi_get_and_clear_last_exception(env, inout error) }
-        if (error.isNull()) { throw ForeignRuntimeException("ArkTS exception (message unavailable)") }
-        var message = NapiValue()
-        let converted = unsafe { napi_coerce_to_string(env, error, inout message) }
-        if (converted == 0) {
-            let text = NativeJSValue(environment, message).toString()
-            var kind: Int32 = -1
-            unsafe { napi_typeof(env, error, inout kind) }
-            let formatted = if (kind == 4) { "message: ${text}" } else {
-                text.replace(": ", "\n")
-            }
-            var detail = formatted
-            if (kind == 6 || kind == 7) {
-                if (let Some(stack) <- stackDiscardingWhatItsGetterThrows(environment, error)) { detail += "\n" + stack }
-            }
-            throw ForeignRuntimeException(detail)
-        }
-        unsafe { napi_get_and_clear_last_exception(env, inout error) }
-        throw ForeignRuntimeException("ArkTS exception (message unavailable)")
+    if (status == 0) {
+        var pending = false
+        unsafe { napi_is_exception_pending(environment.env, inout pending) }
+        if (!pending) { return }
     }
-    throw ForeignRuntimeException("N-API operation failed: ${status}")
+    throwNativeFailure(environment, status)
 }

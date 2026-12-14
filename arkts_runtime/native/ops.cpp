@@ -32,6 +32,7 @@ const AtsRtExtPin *pinOf(const ats_rt_ext_arg &arg) {
 bool isElementIndex(double key) { return key >= 0.0 && key < 4294967295.0 && std::trunc(key) == key; }
 
 ats_rt_ext_arg numberArg(double key) { return {key, nullptr, 0, ATS_RT_EXT_ARG_SCALAR, napi_number}; }
+ats_rt_ext_arg undefinedArg() { return {0.0, nullptr, 0, ATS_RT_EXT_ARG_SCALAR, napi_undefined}; }
 
 class OpPlacement {
 public:
@@ -171,6 +172,20 @@ bool utf8Of(const char16_t *units, size_t count, std::vector<uint8_t> &out) {
 }
 
 bool copyText(State *s, napi_value value, size_t *bytes) try {
+    char buf[kTextCopyMax + 2];
+    size_t utf8Len = 0;
+    if (napi_get_value_string_utf8(s->env, value, buf, sizeof(buf), &utf8Len) == napi_ok && utf8Len <= kTextCopyMax) {
+        bool pureAscii = true;
+        for (size_t i = 0; i < utf8Len; ++i) {
+            uint8_t c = static_cast<uint8_t>(buf[i]);
+            if (c == 0 || c >= 0x80) { pureAscii = false; break; }
+        }
+        if (pureAscii) {
+            s->text.assign(reinterpret_cast<const uint8_t *>(buf), reinterpret_cast<const uint8_t *>(buf) + utf8Len);
+            *bytes = utf8Len;
+            return true;
+        }
+    }
     auto &units = s->text16;
     if (units.size() < kTextCopyMax + 2) units.resize(kTextCopyMax + 2);
     size_t count = 0;
@@ -231,6 +246,18 @@ int32_t decodeResult(OpPlacement &place, napi_value local, ats_rt_ext_op_result 
     }
 }
 
+int32_t finishRead(OpPlacement &place, napi_status status, napi_value local, ats_rt_ext_op_result *out,
+    const AtsRtExtPin *hint = nullptr) {
+    State *s = place.s;
+    if (status == napi_ok && local && napi_get_value_double(s->env, local, &out->scalar) == napi_ok) {
+        out->pin = nullptr;
+        out->kind = napi_number;
+        return napi_ok;
+    }
+    if (auto thrown = pendingExceptionEvenIfOk(s->env, status)) return thrown;
+    return decodeResult(place, local, out, hint);
+}
+
 }
 
 extern "C" int32_t ats_rt_ext_get_named(void *raw, void *targetPin, const uint8_t *key, size_t keyLength, void *hintPin,
@@ -243,7 +270,7 @@ extern "C" int32_t ats_rt_ext_get_named(void *raw, void *targetPin, const uint8_
         units::kPinFetch + units::text(keyLength) + units::kResult + units::kFreshHeap +
         (hint ? units::kPinFetch : 0));
     if (!place.ok()) return napi_generic_failure;
-    napi_value receiver, result;
+    napi_value receiver = nullptr, result = nullptr;
     auto status = place.pin(target, &receiver);
     if (status != napi_ok) return status;
     auto env = s->env;
@@ -252,8 +279,7 @@ extern "C" int32_t ats_rt_ext_get_named(void *raw, void *targetPin, const uint8_
             [&](const char *name) { return napi_get_named_property(env, receiver, name, &result); },
             [&](napi_value k) { return napi_get_property(env, receiver, k, &result); });
     });
-    if (auto thrown = pendingExceptionEvenIfOk(env, status)) return thrown;
-    return decodeResult(place, result, out, hint);
+    return finishRead(place, status, result, out, hint);
 }
 
 extern "C" int32_t ats_rt_ext_set_named(void *raw, void *targetPin, const uint8_t *key, size_t keyLength, const ats_rt_ext_arg *value) {
@@ -284,7 +310,7 @@ extern "C" int32_t ats_rt_ext_get_number(void *raw, void *targetPin, double key,
     OpPlacement place(s, "get_number",
         units::kPinFetch + (element ? 0 : units::kScalar) + units::kResult + units::kFreshHeap);
     if (!place.ok()) return napi_generic_failure;
-    napi_value receiver, result;
+    napi_value receiver = nullptr, result = nullptr;
     auto status = place.pin(target, &receiver);
     if (status != napi_ok) return status;
     auto env = s->env;
@@ -296,8 +322,7 @@ extern "C" int32_t ats_rt_ext_get_number(void *raw, void *targetPin, double key,
         if (status != napi_ok) return status;
         status = place.result([&] { return napi_get_property(env, receiver, keyValue, &result); });
     }
-    if (auto thrown = pendingExceptionEvenIfOk(env, status)) return thrown;
-    return decodeResult(place, result, out);
+    return finishRead(place, status, result, out);
 }
 
 extern "C" int32_t ats_rt_ext_set_number(void *raw, void *targetPin, double key, const ats_rt_ext_arg *value) {
@@ -360,15 +385,14 @@ extern "C" int32_t ats_rt_ext_element_get(void *raw, void *targetPin, int64_t in
     if (target->isArray() == IsArray::No) return ATS_RT_EXT_GENERIC;
     OpPlacement place(s, "element_get", units::kPinFetch + units::kResult + units::kFreshHeap);
     if (!place.ok()) return napi_generic_failure;
-    napi_value array, result;
+    napi_value array = nullptr, result = nullptr;
     if (auto status = arrayValue(place, target, &array)) return status;
     uint32_t length = 0;
     auto status = napi_get_array_length(s->env, array, &length);
     if (status != napi_ok) return status;
     if (index < 0 || static_cast<uint64_t>(index) >= length) return ATS_RT_EXT_INDEX_OUT_OF_RANGE;
     status = place.result([&] { return napi_get_element(s->env, array, static_cast<uint32_t>(index), &result); });
-    if (auto thrown = pendingExceptionEvenIfOk(s->env, status)) return thrown;
-    return decodeResult(place, result, out);
+    return finishRead(place, status, result, out);
 }
 
 extern "C" int32_t ats_rt_ext_element_set(void *raw, void *targetPin, uint32_t index, const ats_rt_ext_arg *value) {
@@ -383,7 +407,22 @@ extern "C" int32_t ats_rt_ext_element_set(void *raw, void *targetPin, uint32_t i
     auto status = place.arg(*value, &element);
     if (status != napi_ok) return status;
     status = place.inFlight([&] { return napi_set_element(s->env, array, index, element); });
-    return pendingExceptionEvenIfOk(s->env, status);
+    return status == napi_ok ? napi_ok : pendingExceptionEvenIfOk(s->env, status);
+}
+
+extern "C" int32_t ats_rt_ext_element_set_f64(void *raw, void *targetPin, uint32_t index, double value) {
+    auto *s = static_cast<State *>(raw);
+    auto *target = static_cast<const AtsRtExtPin *>(targetPin);
+    if (auto entered = opEnter(s, {target})) return entered;
+    if (target->isArray() == IsArray::No) return ATS_RT_EXT_GENERIC;
+    OpPlacement place(s, "element_set_f64", units::kPinFetch + units::kScalar);
+    if (!place.ok()) return napi_generic_failure;
+    napi_value array, element;
+    if (auto status = arrayValue(place, target, &array)) return status;
+    auto status = place.arg(numberArg(value), &element);
+    if (status != napi_ok) return status;
+    status = place.inFlight([&] { return napi_set_element(s->env, array, index, element); });
+    return status == napi_ok ? napi_ok : pendingExceptionEvenIfOk(s->env, status);
 }
 
 extern "C" int32_t ats_rt_ext_call(void *raw, void *functionPin, const ats_rt_ext_arg *thisArg, const ats_rt_ext_arg *args, size_t argc,
@@ -413,7 +452,7 @@ extern "C" int32_t ats_rt_ext_call(void *raw, void *functionPin, const ats_rt_ex
     if (auto entered = opEnter(s, keep, argc + 2)) return entered;
     OpPlacement place(s, "call", worst);
     if (!place.ok()) return napi_generic_failure;
-    napi_value callee, receiver, result;
+    napi_value callee = nullptr, receiver = nullptr, result = nullptr;
     auto status = place.pin(function, &callee);
     if (status != napi_ok) return status;
     status = place.arg(*thisArg, &receiver);
@@ -423,6 +462,44 @@ extern "C" int32_t ats_rt_ext_call(void *raw, void *functionPin, const ats_rt_ex
         if (status != napi_ok) return status;
     }
     status = place.result([&] { return napi_call_function(s->env, receiver, callee, argc, values, &result); });
-    if (auto thrown = pendingExceptionEvenIfOk(s->env, status)) return thrown;
-    return decodeResult(place, result, out);
+    return finishRead(place, status, result, out);
 } catch (...) { return napi_generic_failure; }
+
+extern "C" int32_t ats_rt_ext_call0(void *raw, void *functionPin, void *thisPinRaw, ats_rt_ext_op_result *out) {
+    auto *s = static_cast<State *>(raw);
+    auto *function = static_cast<const AtsRtExtPin *>(functionPin);
+    auto *thisPin = static_cast<const AtsRtExtPin *>(thisPinRaw);
+    if (auto entered = opEnter(s, {function, thisPin})) return entered;
+    const uint32_t worst = units::kPinFetch + (thisPin ? units::kPinFetch : units::kScalar) +
+        units::kResult + units::kFreshHeap;
+    OpPlacement place(s, "call0", worst);
+    if (!place.ok()) return napi_generic_failure;
+    napi_value callee = nullptr, receiver = nullptr, result = nullptr;
+    auto status = place.pin(function, &callee);
+    if (status != napi_ok) return status;
+    status = thisPin ? place.pin(thisPin, &receiver) : place.arg(undefinedArg(), &receiver);
+    if (status != napi_ok) return status;
+    status = place.result([&] { return napi_call_function(s->env, receiver, callee, 0, nullptr, &result); });
+    return finishRead(place, status, result, out);
+}
+
+extern "C" int32_t ats_rt_ext_call1_f64(void *raw, void *functionPin, void *thisPinRaw, double arg0,
+                                        ats_rt_ext_op_result *out) {
+    auto *s = static_cast<State *>(raw);
+    auto *function = static_cast<const AtsRtExtPin *>(functionPin);
+    auto *thisPin = static_cast<const AtsRtExtPin *>(thisPinRaw);
+    if (auto entered = opEnter(s, {function, thisPin})) return entered;
+    const uint32_t worst = units::kPinFetch + (thisPin ? units::kPinFetch : units::kScalar) +
+        units::kScalar + units::kResult + units::kFreshHeap;
+    OpPlacement place(s, "call1_f64", worst);
+    if (!place.ok()) return napi_generic_failure;
+    napi_value callee = nullptr, receiver = nullptr, v0 = nullptr, result = nullptr;
+    auto status = place.pin(function, &callee);
+    if (status != napi_ok) return status;
+    status = thisPin ? place.pin(thisPin, &receiver) : place.arg(undefinedArg(), &receiver);
+    if (status != napi_ok) return status;
+    status = place.arg(numberArg(arg0), &v0);
+    if (status != napi_ok) return status;
+    status = place.result([&] { return napi_call_function(s->env, receiver, callee, 1, &v0, &result); });
+    return finishRead(place, status, result, out);
+}

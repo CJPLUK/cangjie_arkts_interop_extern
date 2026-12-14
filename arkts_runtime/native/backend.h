@@ -106,10 +106,21 @@ ats_rt_ext_status ats_rt_ext_element_get(ats_rt_ext_state state, ats_rt_ext_pin_
 ats_rt_ext_status ats_rt_ext_element_set(ats_rt_ext_state state, ats_rt_ext_pin_handle target, uint32_t index,
     const ats_rt_ext_arg *value);
 
+ats_rt_ext_status ats_rt_ext_element_set_f64(ats_rt_ext_state state, ats_rt_ext_pin_handle target, uint32_t index,
+    double value);
+
 ats_rt_ext_bool ats_rt_ext_pin_is_array(ats_rt_ext_state state, ats_rt_ext_pin_handle pin);
 
 ats_rt_ext_status ats_rt_ext_call(ats_rt_ext_state state, ats_rt_ext_pin_handle function, const ats_rt_ext_arg *this_arg,
     const ats_rt_ext_arg *args, size_t argc, ats_rt_ext_op_result *out);
+
+ats_rt_ext_status ats_rt_ext_call0(ats_rt_ext_state state, ats_rt_ext_pin_handle function,
+    ats_rt_ext_pin_handle this_pin, ats_rt_ext_op_result *out);
+
+ats_rt_ext_status ats_rt_ext_call1_f64(ats_rt_ext_state state, ats_rt_ext_pin_handle function,
+    ats_rt_ext_pin_handle this_pin, double arg0, ats_rt_ext_op_result *out);
+
+ats_rt_ext_bool ats_rt_ext_take_exception(ats_rt_ext_state state, size_t *out_length);
 
 void ats_rt_ext_text_take(ats_rt_ext_state state, uint8_t *dst, size_t length);
 

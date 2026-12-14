@@ -6,6 +6,7 @@ import std.math.numeric.BigInt
 
 private let functionMutex = Mutex()
 private let nativeFunctions = HashMap<Int64, (JS, (JS, Array<NativeJSValue>) -> NativeJSValue)>()
+private let externFunctions = HashMap<Int64, (JS, (Array<Extern<ArkTSRuntime>>) -> Extern<ArkTSRuntime>)>()
 private var nextFunctionId: Int64 = 0
 private let nativeExternals = HashMap<Int64, Object>()
 private var nextExternalId: Int64 = 0
@@ -22,6 +23,34 @@ func ats_rt_ext_nativeFunctionDrop(id: Int64): Unit {
 
 private func nativeFunctionOf(id: Int64): ?(JS, (JS, Array<NativeJSValue>) -> NativeJSValue) {
     synchronized(functionMutex) { nativeFunctions.get(id) }
+}
+
+@C
+func ats_rt_ext_externFunctionDrop(id: Int64): Unit {
+    synchronized(functionMutex) { externFunctions.remove(id) }
+}
+
+private func externFunctionOf(id: Int64): ?(JS, (Array<Extern<ArkTSRuntime>>) -> Extern<ArkTSRuntime>) {
+    synchronized(functionMutex) { externFunctions.get(id) }
+}
+
+@C
+func ats_rt_ext_externFunctionCall(id: Int64, count: UIntNative, values: CPointer<NapiValue>): NapiValue {
+    if (let Some((js, body)) <- externFunctionOf(id)) {
+        try {
+            let env = js.environment
+            let rawEnv = env.env
+            let args = Array<Extern<ArkTSRuntime>>(Int64(count)) { i =>
+                ArkTSRuntime.externFromRaw(env, rawEnv, unsafe { values.read(i) })
+            }
+            return ArkTSRuntime.externToRaw(env, rawEnv, body(args))
+        } catch (e: Exception) {
+            js.throwError(e.toString())
+        } catch (e: Error) {
+            js.throwError(e.toString())
+        }
+    }
+    NapiValue()
 }
 
 @C
@@ -131,6 +160,17 @@ class JS {
         var value = NapiValue()
         nativeCheck(environment, unsafe { napi_create_symbol(environment.env, string(description).raw, inout value) })
         NativeJSValue(environment, value, 5)
+    }
+    func externFunction(body: (Array<Extern<ArkTSRuntime>>) -> Extern<ArkTSRuntime>): NativeJSValue {
+        let id = synchronized(functionMutex) {
+            nextFunctionId++
+            externFunctions.add(nextFunctionId, (this, body))
+            nextFunctionId
+        }
+        var value = NapiValue()
+        let status = unsafe { ats_rt_ext_create_function(environment.state, id, ats_rt_ext_externFunctionCall, ats_rt_ext_externFunctionDrop, inout value) }
+        if (status != 0) { unsafe { ats_rt_ext_externFunctionDrop(id) }; nativeCheck(environment, status) }
+        NativeJSValue(environment, value, 7)
     }
     func function(body: (JS, Array<NativeJSValue>) -> NativeJSValue): NativeJSValue {
         let id = synchronized(functionMutex) {

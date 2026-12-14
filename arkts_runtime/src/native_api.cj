@@ -54,8 +54,6 @@ foreign func napi_call_function(env: NapiEnv, receiver: NapiValue, function: Nap
 @FastNative
 foreign func napi_is_exception_pending(env: NapiEnv, result: CPointer<Bool>): Int32
 @FastNative
-foreign func napi_get_and_clear_last_exception(env: NapiEnv, result: CPointer<NapiValue>): Int32
-@FastNative
 foreign func napi_create_bigint_int64(env: NapiEnv, value: Int64, result: CPointer<NapiValue>): Int32
 @FastNative
 foreign func napi_create_bigint_uint64(env: NapiEnv, value: UInt64, result: CPointer<NapiValue>): Int32
@@ -67,7 +65,6 @@ foreign func napi_get_value_bigint_uint64(env: NapiEnv, value: NapiValue, result
 foreign func napi_create_string_utf8(env: NapiEnv, bytes: CPointer<UInt8>, length: UIntNative, result: CPointer<NapiValue>): Int32
 @FastNative
 foreign func napi_get_value_string_utf8(env: NapiEnv, value: NapiValue, bytes: CPointer<UInt8>, capacity: UIntNative, length: CPointer<UIntNative>): Int32
-foreign func napi_coerce_to_string(env: NapiEnv, value: NapiValue, result: CPointer<NapiValue>): Int32
 @FastNative
 foreign func napi_create_symbol(env: NapiEnv, description: NapiValue, result: CPointer<NapiValue>): Int32
 foreign func napi_load_module(env: NapiEnv, path: CString, result: CPointer<NapiValue>): Int32
@@ -86,7 +83,6 @@ foreign func ats_rt_ext_bigint_size(state: NativeState, value: NapiValue, magnit
 foreign func ats_rt_ext_bigint_read(state: NativeState, value: NapiValue, negative: CPointer<Int32>, bigEndianMagnitude: CPointer<UInt8>, magnitudeLength: UIntNative): Int32
 @FastNative
 foreign func napi_create_string_utf16(env: NapiEnv, units: CPointer<UInt16>, count: UIntNative, result: CPointer<NapiValue>): Int32
-foreign func napi_get_named_property(env: NapiEnv, value: NapiValue, name: CString, result: CPointer<NapiValue>): Int32
 
 foreign func ats_rt_ext_create_array(env: NapiEnv, count: UIntNative, kinds: CPointer<Int32>,
     values: CPointer<NapiValue>, numbers: CPointer<Float64>, result: CPointer<NapiValue>): Int32
@@ -131,6 +127,7 @@ struct NativeOpResult {
     var textUtf8Length: UIntNative = 0
 }
 const AR_RESULT_TEXT: Int32 = 2
+foreign func ats_rt_ext_take_exception(state: NativeState, outLength: CPointer<UIntNative>): Int32
 @FastNative
 foreign func ats_rt_ext_text_take(state: NativeState, dst: CPointer<UInt8>, length: UIntNative): Unit
 @C
@@ -141,15 +138,25 @@ struct NativeArg {
     var tag: Int32 = 0
     var kind: Int32 = 0
 }
+@FastNative
 foreign func ats_rt_ext_element_get(state: NativeState, target: NativePin, index: Int64, out: CPointer<NativeOpResult>): Int32
+@FastNative
 foreign func ats_rt_ext_element_set(state: NativeState, target: NativePin, index: UInt32, value: CPointer<NativeArg>): Int32
+@FastNative
+foreign func ats_rt_ext_element_set_f64(state: NativeState, target: NativePin, index: UInt32, value: Float64): Int32
 foreign func ats_rt_ext_call(state: NativeState, function: NativePin, thisArg: CPointer<NativeArg>, args: CPointer<NativeArg>,
     argc: UIntNative, out: CPointer<NativeOpResult>): Int32
+foreign func ats_rt_ext_call0(state: NativeState, function: NativePin, thisPin: NativePin,
+    out: CPointer<NativeOpResult>): Int32
+foreign func ats_rt_ext_call1_f64(state: NativeState, function: NativePin, thisPin: NativePin, arg0: Float64,
+    out: CPointer<NativeOpResult>): Int32
 foreign func ats_rt_ext_set_named(state: NativeState, target: NativePin, key: CPointer<UInt8>,
     length: UIntNative, value: CPointer<NativeArg>): Int32
 foreign func ats_rt_ext_get_named(state: NativeState, target: NativePin, key: CPointer<UInt8>,
     length: UIntNative, hint: NativePin, out: CPointer<NativeOpResult>): Int32
+@FastNative
 foreign func ats_rt_ext_get_number(state: NativeState, target: NativePin, key: Float64, out: CPointer<NativeOpResult>): Int32
+@FastNative
 foreign func ats_rt_ext_set_number(state: NativeState, target: NativePin, key: Float64, value: CPointer<NativeArg>): Int32
 const AR_ARG_PIN: Int32 = 1
 const AR_ARG_UTF8: Int32 = 2

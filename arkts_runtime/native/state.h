@@ -5,11 +5,11 @@
 #include "frames.h"
 #include "pins.h"
 #include <napi/native_api.h>
+#include <pthread.h>
 #include <atomic>
 #include <cstdint>
 #include <memory>
 #include <mutex>
-#include <thread>
 #include <vector>
 
 constexpr ats_rt_ext_task_id kTaskWake = 0;
@@ -52,7 +52,7 @@ private:
 struct State {
     napi_env env;
     TaskQueue tasks;
-    std::thread::id owner;
+    pthread_t owner;
     ats_rt_ext_task_callback callback;
     std::atomic<bool> alive{true};
     std::atomic<unsigned> owners{1};
@@ -64,7 +64,7 @@ struct State {
     std::vector<uint8_t> text;
 };
 
-inline bool stateIsOwner(const State *s) { return s->owner == std::this_thread::get_id(); }
+inline bool stateIsOwner(const State *s) { return pthread_equal(s->owner, pthread_self()) != 0; }
 inline int32_t statePost(State *s, int64_t id) { return s->tasks.post(id); }
 
 #endif
